@@ -1,7 +1,8 @@
 package com.andrew.cardofferwallet
 
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeFormatterBuilder
+import java.time.format.ResolverStyle
 import java.time.format.DateTimeParseException
 import java.util.Locale
 
@@ -28,31 +29,43 @@ object OfferParser {
         Regex("(?i)(up to\\s+)?\\$\\s?([0-9]+(?:\\.[0-9]{1,2})?)\\s*(back|cash back|statement credit)"),
         Regex("(?i)(earn|get|save)\\s+\\$?([0-9]+(?:\\.[0-9]{1,2})?)")
     )
+    private const val expirationLabel =
+        """\b(?:expires?(?:\s+on)?|expiration(?:\s+date)?|valid\s+(?:through|until)|use\s+by|offer\s+ends?)[:\s-]*"""
+    private const val optionalWeekday =
+        """(?:(?:Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?)\.?[,]?\s+)?"""
+    private const val monthName =
+        """(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"""
     private val datePatterns = listOf(
-        Regex("(?i)(?:expires?(?:\\s+on)?|expiration(?: date)?|valid (?:through|until)|use by|offer ends?)[:\\s-]*([A-Za-z]{3,9}\\s+\\d{1,2},?\\s+20\\d{2})"),
-        Regex("(?i)(?:expires?(?:\\s+on)?|expiration(?: date)?|valid (?:through|until)|use by|offer ends?)[:\\s-]*(\\d{1,2}[/-]\\d{1,2}[/-](?:20)?\\d{2})"),
-        Regex("(?i)\\bby\\s+(\\d{1,2}[/-]\\d{1,2}[/-](?:20)?\\d{2})"),
-        Regex("(?i)(?:expires?(?:\\s+on)?|expiration(?: date)?|valid (?:through|until)|use by|offer ends?)[:\\s-]*([A-Za-z]{3,9}\\s+\\d{1,2})(?![,\\s]+20\\d{2})")
+        Regex("(?i)$expirationLabel$optionalWeekday" +
+            """($monthName\.?\s+\d{1,2}(?:st|nd|rd|th)?\b(?:[,\s]+20\d{2}\b)?)"""),
+        Regex("(?i)$expirationLabel$optionalWeekday" +
+            """(\d{1,2}[/-]\d{1,2}[/-](?:20)?\d{2})\b"""),
+        Regex("""(?i)\bby\s+(\d{1,2}[/-]\d{1,2}[/-](?:20)?\d{2})\b""")
     )
 
     fun parse(
         text: String,
         uri: String,
         cards: List<CardProfile> = emptyList(),
-        ocrLines: List<OcrLine> = emptyList()
+        ocrLines: List<OcrLine> = emptyList(),
+        today: LocalDate = LocalDate.now()
     ): OfferDraft {
         val normalized = text.replace('•', ' ').replace(Regex("[ \\t]+"), " ").trim()
         val lines = normalized.lines().map { it.trim() }.filter { it.isNotBlank() }
         val rewardMatch = rewardPatterns.firstNotNullOfOrNull { it.find(normalized) }
         val reward = correctCapitalOneReward(rewardMatch?.value?.trim().orEmpty(), normalized)
-        val date = datePatterns.firstNotNullOfOrNull { it.find(normalized)?.groupValues?.getOrNull(1) }
         val merchant = detectMerchant(lines, rewardMatch?.range?.first ?: Int.MAX_VALUE, ocrLines)
         val minSpend = Regex("(?i)(?:spend|purchase(?:s)? (?:of|totaling)|when you spend)\\s+\\$\\s?([0-9]+(?:\\.[0-9]{1,2})?)")
             .find(normalized)?.let { "\$${it.groupValues[1]}" }.orEmpty()
         val maxReward = Regex("(?i)(?:maximum|max(?:imum)? (?:cash back|reward)|up to(?:\\s+a)?\\s+total\\s+of|up to)[:\\s]*\\$\\s?([0-9]+(?:\\.[0-9]{1,2})?)")
             .find(normalized)?.let { "\$${it.groupValues[1]}" }.orEmpty()
         val card = detectCard(text, cards)
-        val expiration = parseDate(date).ifBlank { parseRelativeDate(normalized) }
+        val expiration = datePatterns.asSequence()
+            .flatMap { it.findAll(normalized) }
+            .map { parseDate(it.groupValues[1], today) }
+            .firstOrNull { it.isNotBlank() }
+            .orEmpty()
+            .ifBlank { parseRelativeDate(normalized, today) }
         return OfferDraft(
             merchant = merchant,
             cardName = card,
@@ -224,20 +237,21 @@ object OfferParser {
         }
     }
 
-    private fun parseDate(value: String?): String {
+    private fun parseDate(value: String?, today: LocalDate): String {
         if (value.isNullOrBlank()) return ""
-        val cleaned = value.replace(",", "").trim()
-        val formats = listOf("MMMM d yyyy", "MMM d yyyy", "M/d/yyyy", "MM/dd/yyyy", "M-d-yyyy", "MM-dd-yyyy", "M/d/yy", "MM/dd/yy")
+        val cleaned = value.replace(Regex("(?i)(\\d)(st|nd|rd|th)\\b"), "$1")
+            .replace(Regex("[,.]"), " ")
+            .replace(Regex("\\s+"), " ").trim()
+        val formats = listOf("MMMM d uuuu", "MMM d uuuu", "M/d/uuuu", "M-d-uuuu", "M/d/uu", "M-d-uu")
         for (format in formats) {
             try {
-                return LocalDate.parse(cleaned, DateTimeFormatter.ofPattern(format, Locale.US)).toString()
+                return LocalDate.parse(cleaned, dateFormatter(format)).toString()
             } catch (_: DateTimeParseException) { }
         }
 
-        val today = LocalDate.now()
         for (format in listOf("MMMM d", "MMM d")) {
             try {
-                var inferred = LocalDate.parse("$cleaned ${today.year}", DateTimeFormatter.ofPattern("$format yyyy", Locale.US))
+                var inferred = LocalDate.parse("$cleaned ${today.year}", dateFormatter("$format uuuu"))
                 if (inferred.isBefore(today.minusMonths(2))) inferred = inferred.plusYears(1)
                 return inferred.toString()
             } catch (_: DateTimeParseException) { }
@@ -245,9 +259,15 @@ object OfferParser {
         return ""
     }
 
-    private fun parseRelativeDate(text: String): String {
+    private fun dateFormatter(pattern: String) = DateTimeFormatterBuilder()
+        .parseCaseInsensitive()
+        .appendPattern(pattern)
+        .toFormatter(Locale.US)
+        .withResolverStyle(ResolverStyle.STRICT)
+
+    private fun parseRelativeDate(text: String, today: LocalDate): String {
         val days = Regex("(?i)expires?\\s+in\\s+(\\d{1,3})\\s+days?")
             .find(text)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: return ""
-        return LocalDate.now().plusDays(days).toString()
+        return today.plusDays(days).toString()
     }
 }
