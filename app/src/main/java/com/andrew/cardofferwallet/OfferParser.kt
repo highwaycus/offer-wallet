@@ -23,6 +23,15 @@ object OfferParser {
     private val nonMerchantCardText = Regex(
         "(?i)^(visa|mastercard|american express|amerikam|anerikam|[oq0]?uicksilver|sapphire|preferred|platinum|gold)$"
     )
+    private val merchantRewardText = Regex(
+        """(?i)^(?:(?:up\s+to|earn|get|save)\s+)?\$?\s*\d+(?:\.\d+)?\s*%?\s*(?:back|cash\s*back|off|statement\s+credit|rewards?)\b.*$"""
+    )
+    private val merchantUiLabel = Regex(
+        """(?i)^(?:terms\s+of\s+use|in[- ]store(?:\s*&\s*online)?|online|shop\s+in[- ]store(?:\s*&\s*in[- ]app)?)$"""
+    )
+    private val merchantCardLabel = Regex(
+        """(?i)^(?:citi.*\baadvantage\b.*|(?:visa|mastercard)[®™]?\s*[-•*]+\s*\d{4,5})$"""
+    )
     private val statusBarText = Regex("^\\d{1,2}:\\d{2}\\b")
     private val rewardPatterns = listOf(
         Regex("(?i)(?:up to\\s+)?([0-9]+(?:\\.[0-9]+)?)\\s*%\\s*(back|cash back|off)"),
@@ -198,7 +207,11 @@ object OfferParser {
             val wordCount = line.split(Regex("\\s+")).size
             if (
                 line.length !in 2..50 || letters.length < 2 || noise.matches(line) ||
-                merchantBoilerplate.containsMatchIn(line) || nonMerchantCardText.matches(line) ||
+                // Check the original text before trimming symbols such as the dollar sign.
+                merchantBoilerplate.containsMatchIn(originalLine) ||
+                merchantBoilerplate.containsMatchIn(line) || merchantRewardText.matches(line) ||
+                merchantUiLabel.matches(line) || merchantCardLabel.matches(line) ||
+                nonMerchantCardText.matches(line) ||
                 statusBarText.containsMatchIn(line) ||
                 Regex("(?i)https?://|www\\.|\\.com\\b|capital\\s*one").containsMatchIn(line)
             ) return@mapIndexedNotNull null
