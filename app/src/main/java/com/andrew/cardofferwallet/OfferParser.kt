@@ -33,10 +33,20 @@ object OfferParser {
         """(?i)^(?:citi.*\baadvantage\b.*|(?:visa|mastercard)[®™]?\s*[-•*]+\s*\d{4,5})$"""
     )
     private val statusBarText = Regex("^\\d{1,2}:\\d{2}\\b")
+    // Keep grouped thousands intact, and never accept the prefix of a malformed amount.
+    private const val amount =
+        """(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{1,2})?(?![0-9]|[,.][0-9])"""
+    private val pointsReward = Regex(
+        """(?i)\b(?:earn|get)\s+($amount)\s+(?:(?:additional|bonus)\s+)?(?:(Membership\s+Rewards)[®™]?\s+)?points\b"""
+    )
+    private val pointsCampaignTitle = Regex(
+        """(?i)\bMembership\s+Rewards[®™]?\s+Bonus\s+Points\s+Offer\b"""
+    )
+    private val repeatLimit = Regex("""(?i)^(?:up\s+to\s+)?\d+\s+times[.!]?$""")
     private val rewardPatterns = listOf(
-        Regex("(?i)(?:up to\\s+)?([0-9]+(?:\\.[0-9]+)?)\\s*%\\s*(back|cash back|off)"),
-        Regex("(?i)(up to\\s+)?\\$\\s?([0-9]+(?:\\.[0-9]{1,2})?)\\s*(back|cash back|statement credit)"),
-        Regex("(?i)(earn|get|save)\\s+\\$?([0-9]+(?:\\.[0-9]{1,2})?)")
+        Regex("""(?i)(?:up to\s+)?($amount)\s*%\s*(back|cash back|off)"""),
+        Regex("""(?i)(up to\s+)?\$\s?($amount)\s*(back|cash back|statement credit)"""),
+        Regex("""(?i)(earn|get|save)\s+\$?($amount)""")
     )
     private const val expirationLabel =
         """\b(?:expires?(?:\s+on)?|expiration(?:\s+date)?|valid\s+(?:through|until)|use\s+by|offer\s+ends?)[:\s-]*"""
@@ -61,13 +71,19 @@ object OfferParser {
     ): OfferDraft {
         val normalized = text.replace('•', ' ').replace(Regex("[ \\t]+"), " ").trim()
         val lines = normalized.lines().map { it.trim() }.filter { it.isNotBlank() }
-        val rewardMatch = rewardPatterns.firstNotNullOfOrNull { it.find(normalized) }
-        val reward = correctCapitalOneReward(rewardMatch?.value?.trim().orEmpty(), normalized)
+        val pointsMatch = pointsReward.find(normalized)
+        val rewardMatch = pointsMatch ?: rewardPatterns.firstNotNullOfOrNull { it.find(normalized) }
+        val reward = if (pointsMatch != null) {
+            val program = if (pointsMatch.groupValues[2].isNotBlank()) "Membership Rewards " else ""
+            "${pointsMatch.groupValues[1]} ${program}points"
+        } else correctCapitalOneReward(rewardMatch?.value?.trim().orEmpty(), normalized)
         val merchant = detectMerchant(lines, rewardMatch?.range?.first ?: Int.MAX_VALUE, ocrLines)
-        val minSpend = Regex("(?i)(?:spend|purchase(?:s)? (?:of|totaling)|when you spend)\\s+\\$\\s?([0-9]+(?:\\.[0-9]{1,2})?)")
-            .find(normalized)?.let { "\$${it.groupValues[1]}" }.orEmpty()
-        val maxReward = Regex("(?i)(?:maximum|max(?:imum)? (?:cash back|reward)|up to(?:\\s+a)?\\s+total\\s+of|up to)[:\\s]*\\$\\s?([0-9]+(?:\\.[0-9]{1,2})?)")
-            .find(normalized)?.let { "\$${it.groupValues[1]}" }.orEmpty()
+        val minSpend = Regex(
+            """(?i)(?:spend(?:\s+(?:a\s+)?minimum\s+of)?|purchase(?:s)?\s+(?:of|totaling)|when\s+you\s+spend)\s+\$\s*($amount)"""
+        ).find(normalized)?.let { "\$${it.groupValues[1]}" }.orEmpty()
+        val maxReward = Regex(
+            """(?i)(?:maximum|max(?:imum)?\s+(?:cash back|reward)|up to(?:\s+a)?\s+total\s+of|up to)[:\s]*\$\s*($amount)"""
+        ).find(normalized)?.let { "\$${it.groupValues[1]}" }.orEmpty()
         val card = detectCard(text, cards)
         val expiration = datePatterns.asSequence()
             .flatMap { it.findAll(normalized) }
@@ -178,6 +194,10 @@ object OfferParser {
 
     private fun detectMerchant(lines: List<String>, rewardPosition: Int, ocrLines: List<OcrLine>): String {
         val combinedText = lines.joinToString(" ")
+        // Issuer-wide bonus campaigns have an offer title rather than a merchant.
+        if (pointsCampaignTitle.containsMatchIn(combinedText) && pointsReward.containsMatchIn(combinedText)) {
+            return "Membership Rewards Bonus Points Offer"
+        }
         val merchantFromExclusions = Regex(
             "(?i)orders? deemed by\\s+([A-Za-z0-9&'. -]{2,40}?)\\s+to be\\b"
         ).find(combinedText)?.groupValues?.getOrNull(1)?.trim()
@@ -211,6 +231,7 @@ object OfferParser {
                 merchantBoilerplate.containsMatchIn(originalLine) ||
                 merchantBoilerplate.containsMatchIn(line) || merchantRewardText.matches(line) ||
                 merchantUiLabel.matches(line) || merchantCardLabel.matches(line) ||
+                repeatLimit.matches(line) ||
                 nonMerchantCardText.matches(line) ||
                 statusBarText.containsMatchIn(line) ||
                 Regex("(?i)https?://|www\\.|\\.com\\b|capital\\s*one").containsMatchIn(line)
@@ -242,7 +263,7 @@ object OfferParser {
     }
 
     fun score(reward: String): Double {
-        val number = Regex("([0-9]+(?:\\.[0-9]+)?)").find(reward)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
+        val number = Regex(amount).find(reward)?.value?.replace(",", "")?.toDoubleOrNull() ?: 0.0
         return when {
             reward.contains('%') -> number
             reward.contains('$') -> number / 10.0

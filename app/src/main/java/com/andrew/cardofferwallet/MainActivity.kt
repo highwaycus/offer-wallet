@@ -304,7 +304,7 @@ private fun OfferReviewDialog(initial: OfferDraft, cardChoices: List<String>, on
                         contentScale = ContentScale.Fit
                     )
                 }
-                Field("Merchant", merchant) { merchant = it }
+                Field("Merchant / offer name", merchant) { merchant = it }
                 Field("Card", card) { card = it }
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     cardChoices.forEach { name -> SuggestionChip(onClick = { card = name }, label = { Text(name) }) }
