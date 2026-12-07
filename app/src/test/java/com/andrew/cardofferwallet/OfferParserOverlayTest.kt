@@ -86,4 +86,13 @@ class OfferParserOverlayTest {
         val moved = layout().map { if (it.text == "12% ba") it.copy(top = 950) else it }
         assertEquals("", parseLayout(moved).reward)
     }
+
+    @Test fun mergedShopAndRewardLine() {
+        val lines = layout().filterNot { it.text == "12% ba" }.map {
+            if (it.top == 430) it.copy(text = "Shop Online 12% ba") else it
+        }
+        val result = parseLayout(lines)
+        assertEquals("Budget", result.merchant)
+        assertEquals("12% back", result.reward)
+    }
 }

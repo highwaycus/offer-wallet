@@ -126,14 +126,15 @@ object OfferParser {
             if (value <= 0) continue
             val boxes = ocrLines.filter { it.text.trim() == line && it.top != null }
             val anchors = ocrLines.filter { shop.matches(it.text.trim()) && it.top != null }
-            val isRewardRow = if (boxes.isNotEmpty() && anchors.isNotEmpty()) {
+            val isRewardRow = if (line.startsWith("shop online", true)) {
+                true
+            } else if (boxes.isNotEmpty() && anchors.isNotEmpty()) {
                 boxes.any { box -> anchors.any { anchor ->
                     kotlin.math.abs(box.top!! - anchor.top!!) <= maxOf(box.height, anchor.height) &&
                         (box.left == null || anchor.left == null || box.left >= anchor.left)
                 } }
             } else {
-                line.startsWith("shop online", true) ||
-                    (index > 0 && shop.matches(lines[index - 1]))
+                index > 0 && shop.matches(lines[index - 1])
             }
             if (isRewardRow) return "${match.groupValues[1]}% back"
         }
