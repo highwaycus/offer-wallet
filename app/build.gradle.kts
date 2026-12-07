@@ -12,8 +12,8 @@ android {
         applicationId = "com.andrew.cardofferwallet"
         minSdk = 28
         targetSdk = 35
-        versionCode = 13
-        versionName = "1.9.3"
+        versionCode = 14
+        versionName = "1.9.4"
     }
 
     compileOptions {

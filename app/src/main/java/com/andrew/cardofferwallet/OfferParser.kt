@@ -6,7 +6,12 @@ import java.time.format.ResolverStyle
 import java.time.format.DateTimeParseException
 import java.util.Locale
 
-data class OcrLine(val text: String, val height: Int)
+data class OcrLine(
+    val text: String,
+    val height: Int,
+    val top: Int? = null,
+    val left: Int? = null
+)
 
 object OfferParser {
     private val noise = Regex(
@@ -46,7 +51,7 @@ object OfferParser {
     private val rewardPatterns = listOf(
         Regex("""(?i)(?:up to\s+)?($amount)\s*%\s*(back|cash back|off)"""),
         Regex("""(?i)(up to\s+)?\$\s?($amount)\s*(back|cash back|statement credit)"""),
-        Regex("""(?i)(earn|get|save)\s+\$?($amount)""")
+        Regex("""(?i)\b(earn|get|save)\s+\$?($amount)(?!\s*%)""")
     )
     private const val expirationLabel =
         """\b(?:expires?(?:\s+on)?|expiration(?:\s+date)?|valid\s+(?:through|until)|use\s+by|offer\s+ends?)[:\s-]*"""
@@ -76,7 +81,9 @@ object OfferParser {
         val reward = if (pointsMatch != null) {
             val program = if (pointsMatch.groupValues[2].isNotBlank()) "Membership Rewards " else ""
             "${pointsMatch.groupValues[1]} ${program}points"
-        } else correctCapitalOneReward(rewardMatch?.value?.trim().orEmpty(), normalized)
+        } else correctCapitalOneReward(
+            rewardMatch?.value?.trim().orEmpty().ifBlank { clippedOnlineCashback(lines, ocrLines) }, normalized
+        )
         val merchant = detectMerchant(lines, rewardMatch?.range?.first ?: Int.MAX_VALUE, ocrLines)
         val minSpend = Regex(
             """(?i)(?:spend(?:\s+(?:a\s+)?minimum\s+of)?|purchase(?:s)?\s+(?:of|totaling)|when\s+you\s+spend)\s+\$\s*($amount)"""
@@ -103,6 +110,34 @@ object OfferParser {
             screenshotUri = uri,
             rawText = normalized
         )
+    }
+
+    // Only recover a clipped percentage on the online cashback offer's reward row.
+    // A percentage in a battery indicator, tax clause, or generic discount is not enough.
+    private fun clippedOnlineCashback(lines: List<String>, ocrLines: List<OcrLine>): String {
+        val text = lines.joinToString(" ")
+        if (!text.contains("review exclusions", true) ||
+            !text.contains("cash back", true) || !text.contains("payout", true)) return ""
+        val shop = Regex("(?i)^shop\\s+online$")
+        val rate = Regex("""(?i)^(?:shop\s+online\s+)?([0-9]{1,2}(?:\.[0-9]{1,2})?)\s*%\s*(?:b|ba|bac|back)?$""")
+        for ((index, line) in lines.withIndex()) {
+            val match = rate.matchEntire(line) ?: continue
+            val value = match.groupValues[1].toDoubleOrNull() ?: continue
+            if (value <= 0) continue
+            val boxes = ocrLines.filter { it.text.trim() == line && it.top != null }
+            val anchors = ocrLines.filter { shop.matches(it.text.trim()) && it.top != null }
+            val isRewardRow = if (boxes.isNotEmpty() && anchors.isNotEmpty()) {
+                boxes.any { box -> anchors.any { anchor ->
+                    kotlin.math.abs(box.top!! - anchor.top!!) <= maxOf(box.height, anchor.height) &&
+                        (box.left == null || anchor.left == null || box.left >= anchor.left)
+                } }
+            } else {
+                line.startsWith("shop online", true) ||
+                    (index > 0 && shop.matches(lines[index - 1]))
+            }
+            if (isRewardRow) return "${match.groupValues[1]}% back"
+        }
+        return ""
     }
 
     private fun detectCard(text: String, cards: List<CardProfile>): String {
@@ -210,6 +245,19 @@ object OfferParser {
         val heightByText = ocrLines.groupBy { lineKey(it.text) }
             .mapValues { (_, matches) -> matches.maxOfOrNull { it.height } ?: 0 }
         val shopOnlineIndex = lines.indexOfFirst { it.contains("shop online", true) }
+        val shopTop = ocrLines.filter {
+            Regex("(?i)^shop\\s+online(?:\\s+.*)?$").matches(it.text.trim()) && it.top != null
+        }.minOfOrNull { it.top!! }
+        val overlayHeading = if (shopTop != null && medianHeight > 0) {
+            ocrLines.filter {
+                it.top != null && it.height >= medianHeight * 1.35 &&
+                    it.top + it.height <= shopTop &&
+                    shopTop - (it.top + it.height) <= medianHeight * 8 &&
+                    !merchantBoilerplate.containsMatchIn(it.text) &&
+                    !statusBarText.containsMatchIn(it.text)
+            }.maxByOrNull { it.top!! + it.height }
+        } else null
+
 
         fun meaningfulOccurrences(candidate: String): Int {
             val escaped = Regex.escape(candidate.trim())
@@ -238,6 +286,7 @@ object OfferParser {
             ) return@mapIndexedNotNull null
 
             var score = 0
+            if (overlayHeading != null && lineKey(line) == lineKey(overlayHeading.text)) score += 30
             if (letters.all(Char::isUpperCase)) score += 5
             if (wordCount <= 3) score += 3
             if (position <= rewardPosition) score += 4

@@ -33,7 +33,10 @@ class OfferViewModel(application: Application) : AndroidViewModel(application) {
         TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(image)
             .addOnSuccessListener { result ->
                 val ocrLines = result.textBlocks.flatMap { block ->
-                    block.lines.map { line -> OcrLine(line.text, line.boundingBox?.height() ?: 0) }
+                    block.lines.map { line -> OcrLine(
+                        line.text, line.boundingBox?.height() ?: 0,
+                        line.boundingBox?.top, line.boundingBox?.left
+                    ) }
                 }
                 _draft.value = OfferParser.parse(result.text, uri.toString(), _cards.value, ocrLines)
                 _isReading.value = false
