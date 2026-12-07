@@ -4,9 +4,9 @@ Keeping track of credit card offers took more attention than it should. With off
 
 I built **Offer Wallet** so I could look it all up in one place. Import an offer screenshot, then search the store before you pay to see the card, reward, and expiration date together.
 
-**Current version: [v1.9.3](https://github.com/highwaycus/offer-wallet/releases/tag/v1.9.3)** · Android 9+ · On-device OCR
+**Current version: [v1.9.4](https://github.com/highwaycus/offer-wallet/releases/tag/v1.9.4)** · Android 9+ · On-device OCR
 
-[Download v1.9.3 source ZIP](https://github.com/highwaycus/offer-wallet/archive/refs/tags/v1.9.3.zip) · [Release notes](https://github.com/highwaycus/offer-wallet/releases/tag/v1.9.3)
+[Download v1.9.4 source ZIP](https://github.com/highwaycus/offer-wallet/archive/refs/tags/v1.9.4.zip) · [Release notes](https://github.com/highwaycus/offer-wallet/releases/tag/v1.9.4)
 
 This download contains source code, not an installable APK. See [Build and run](#build-and-run) to install it with Android Studio.
 
@@ -20,17 +20,17 @@ This download contains source code, not an installable APK. See [Build and run](
 
 No account or API key required. Your saved offers stay on your phone. Screenshot recognition includes layouts from Amex, Chase, Capital One, and Citi.
 
-## What's new in v1.9.3
+## What's new in v1.9.4
 
-- **Better merchant detection:** reward amounts such as "$5 Back" and redemption limits no longer get mistaken for store names in the covered layouts.
-- **Bonus points offers:** recognizes Membership Rewards bonus campaigns, points rewards, and spending thresholds with thousands separators.
-- **More date formats:** supports weekday names, ordinal dates such as "December 3rd", and dates split across lines.
+- Uses OCR text positions to prefer the prominent offer heading above the shopping row over background merchant tiles.
+- Recovers clipped percentage labels in supported online cashback layouts when the offer context and reward row are clear.
+- Prevents the end of a merchant name, such as Budget, from being mistaken for the reward instruction "get".
 
-Always review detected fields before saving. Enrollment-based deadlines still need an enrollment date; the app does not guess one. This release passed 49 parser tests and the Android debug build; OCR results can still vary by screenshot.
+Always review detected fields before saving. Missing expiration dates and spending thresholds are left blank. This release passed 58 parser tests and an Android debug build. Tests use synthetic OCR text and coordinates; actual screenshot recognition still needs device testing.
 
 ## Build and run
 
-Version 1.9.3 runs on Android 9 (API 28) and later. The project uses Kotlin, Jetpack Compose, SQLite, and the bundled ML Kit Latin text recognition model.
+Version 1.9.4 runs on Android 9 (API 28) and later. The project uses Kotlin, Jetpack Compose, SQLite, and the bundled ML Kit Latin text recognition model.
 
 1. Install JDK 17, Gradle 8.10.2, and Android SDK Platform 35 with Build Tools 35.0.0. Configure the Android SDK location in Android Studio or set ANDROID_HOME for the command line.
 2. Open the directory containing `settings.gradle.kts` in Android Studio. In the Gradle settings select JDK 17 and your local Gradle 8.10.2 installation, then sync.
@@ -46,7 +46,7 @@ The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. The inc
 
 ## Data and privacy
 
-OCR runs on the phone. The local SQLite database stores card nicknames and suffixes, offer fields, recognized text, and a reference to the selected screenshot. Android cloud backup is disabled in the app manifest. Version 1.9.3 supports a single Android device. Cross-device sync and iPhone support are planned.
+OCR runs on the phone. The local SQLite database stores card nicknames and suffixes, offer fields, recognized text, and a reference to the selected screenshot. Android cloud backup is disabled in the app manifest. Version 1.9.4 supports a single Android device. Cross-device sync and iPhone support are planned.
 
 ## Reporting an OCR issue
 

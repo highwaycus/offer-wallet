@@ -1,0 +1,43 @@
+name: Publish v1.9.4 release
+
+on:
+  push:
+    branches: [main]
+    paths: [docs/releases/v1.9.4.md]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-v1.9.4
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify release version
+        run: |
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          source = Path("app/build.gradle.kts").read_text()
+          assert 'versionName = "1.9.4"' in source, "Unexpected app version"
+          assert Path("docs/releases/v1.9.4.md").is_file()
+          PYTHON
+      - name: Publish source release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view v1.9.4 > /dev/null 2>&1; then
+            echo "v1.9.4 already exists; leaving the published release unchanged."
+          else
+            gh release create v1.9.4 --target "$GITHUB_SHA" --title "Offer Wallet v1.9.4" --notes-file docs/releases/v1.9.4.md --latest
+          fi
