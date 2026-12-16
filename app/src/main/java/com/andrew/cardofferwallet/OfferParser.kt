@@ -69,6 +69,43 @@ object OfferParser {
         Regex("""(?i)\bby\s+(\d{1,2}[/-]\d{1,2}[/-](?:20)?\d{2})\b""")
     )
 
+    private data class SpendPanel(val rows: List<OcrLine>, val merchant: String, val reward: String)
+
+    // A bottom sheet can leave other offers visible above it. Locate the spend
+    // headline immediately before enrollment, then walk up its wrapped title.
+    private fun spendPanel(ocr: List<OcrLine>): SpendPanel? {
+        val rows = ocr.filter { it.text.isNotBlank() }
+        val positioned = rows.all { it.top != null && it.height > 0 }
+        val ordered = if (positioned) rows.sortedWith(compareBy({ it.top }, { it.left })) else rows
+        val added = ordered.indexOfLast { it.text.contains("Added to Card", true) }
+        if (added < 1) return null
+        val start = (added - 1 downTo maxOf(0, added - 12)).firstOrNull {
+            Regex("""(?i)^\s*spend\b""").containsMatchIn(ordered[it].text)
+        } ?: return null
+        val header = ordered.subList(start, added).joinToString(" ") { it.text.trim() }
+        val match = Regex(
+            """(?i)^spend\s+\$\s*$amount(?:\s+or\s+more|\s*\+)?[,\s]+(?:earn|get)\s+\$\s*($amount)\s+(?:cash\s+)?back\b"""
+        ).find(header) ?: return null
+
+        var first = start
+        while (first > 0 && start - first < 3) {
+            val row = ordered[first - 1]
+            val next = ordered[first]
+            val title = row.text.trim()
+            if (positioned && next.top!! - row.top!! - row.height > maxOf(row.height, next.height) * 1.5) break
+            if (title.count(Char::isLetter) < 2 || merchantBoilerplate.containsMatchIn(title) ||
+                noise.matches(title) || statusBarText.containsMatchIn(title) ||
+                title.contains("Added to Card", true)) break
+            first--
+            if (!positioned && ordered.getOrNull(first - 1)?.text?.contains(" - ") != true) break
+        }
+        val title = ordered.subList(first, start).joinToString(" ") { it.text.trim() }
+        val merchant = title.replace(
+            Regex("""(?i)\s+[-–—]\s+U\.?S\.?\s*(?:&|and)\s+Select\s+International\s+Locations$"""), ""
+        ).trim()
+        return SpendPanel(ordered.drop(first), merchant, "$" + match.groupValues[1] + " back")
+    }
+
     fun parse(
         text: String,
         uri: String,
@@ -76,24 +113,27 @@ object OfferParser {
         ocrLines: List<OcrLine> = emptyList(),
         today: LocalDate = LocalDate.now()
     ): OfferDraft {
-        val normalized = text.replace('•', ' ').replace(Regex("[ \\t]+"), " ").trim()
+        val panel = spendPanel(ocrLines.ifEmpty { text.lines().map { OcrLine(it, 0) } })
+        val activeRows = panel?.rows ?: ocrLines
+        val activeText = panel?.rows?.joinToString("\n") { it.text } ?: text
+        val normalized = activeText.replace('•', ' ').replace(Regex("[ \\t]+"), " ").trim()
         val lines = normalized.lines().map { it.trim() }.filter { it.isNotBlank() }
         val pointsMatch = pointsReward.find(normalized)
         val rewardMatch = pointsMatch ?: rewardPatterns.firstNotNullOfOrNull { it.find(normalized) }
-        val reward = if (pointsMatch != null) {
+        val reward = panel?.reward ?: if (pointsMatch != null) {
             val program = if (pointsMatch.groupValues[2].isNotBlank()) "Membership Rewards " else ""
             "${pointsMatch.groupValues[1]} ${program}points"
         } else correctCapitalOneReward(
-            rewardMatch?.value?.trim().orEmpty().ifBlank { clippedOnlineCashback(lines, ocrLines) }, normalized
+            rewardMatch?.value?.trim().orEmpty().ifBlank { clippedOnlineCashback(lines, activeRows) }, normalized
         )
-        val merchant = detectMerchant(lines, rewardMatch?.range?.first ?: Int.MAX_VALUE, ocrLines)
+        val merchant = panel?.merchant ?: detectMerchant(lines, rewardMatch?.range?.first ?: Int.MAX_VALUE, activeRows)
         val minSpend = Regex(
             """(?i)(?:spend(?:\s+(?:a\s+)?minimum\s+of)?|purchase(?:s)?\s+(?:of|totaling)|when\s+you\s+spend)\s+\$\s*($amount)"""
         ).find(normalized)?.let { "\$${it.groupValues[1]}" }.orEmpty()
         val maxReward = Regex(
             """(?i)(?:maximum|max(?:imum)?\s+(?:cash back|reward)|up to(?:\s+a)?\s+total\s+of|up to)[:\s]*\$\s*($amount)"""
         ).find(normalized)?.let { "\$${it.groupValues[1]}" }.orEmpty()
-        val card = detectCard(text, cards)
+        val card = detectCard(activeText, cards)
         val expiration = datePatterns.asSequence()
             .flatMap { it.findAll(normalized) }
             .map { parseDate(it.groupValues[1], today) }
@@ -110,7 +150,7 @@ object OfferParser {
             maximumReward = maxReward,
             terms = normalized.take(4000),
             screenshotUri = uri,
-            rawText = normalized
+            rawText = if (panel == null) normalized else text.replace('•', ' ').replace(Regex("[ \\t]+"), " ").trim()
         )
     }
 
