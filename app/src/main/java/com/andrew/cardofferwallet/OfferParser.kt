@@ -14,6 +14,8 @@ data class OcrLine(
 )
 
 object OfferParser {
+    private val duplicateUber = Regex("""(?i)Uber[®™]?\s+Uber[®™]?""")
+    private val duplicateUberEats = Regex("""(?i)Uber(?:\s+Eats)?[®™]?\s+Uber\s+Eats[®™]?""")
     private val noise = Regex(
         "(?i)^(new(?: offer)?|limited time|featured|offers?|added|eligible|enrolled|details?|terms?|" +
             "shop now|shop online|visit website|photo|health|dining|activity|completed hotel stay|" +
@@ -309,7 +311,14 @@ object OfferParser {
             }
             line to score
         }
-        return candidates.maxByOrNull { it.second }?.first.orEmpty()
+        val heading = candidates.maxByOrNull { it.second }?.first.orEmpty()
+        // OCR can merge the Uber wordmark and its adjacent label. Match the entire
+        // heading only, since repetition can be part of a real name (e.g. Me Me).
+        return when {
+            duplicateUber.matches(heading) -> "Uber"
+            duplicateUberEats.matches(heading) -> "Uber Eats"
+            else -> heading
+        }
     }
 
     fun score(reward: String): Double {
